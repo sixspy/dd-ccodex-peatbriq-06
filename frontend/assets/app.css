@@ -247,3 +247,71 @@ button:disabled {
 .chain span:last-child::after {
   content: "";
 }
+
+/* peatbriq-06 · 锅炉房氧探联检 / 燃烧配风 */
+.gate-banner {
+  border-radius: 8px;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.9rem;
+  border: 1px solid transparent;
+}
+
+.gate-banner.gate-warn {
+  background: #fde8dc;
+  color: #8a3d20;
+  border-color: #e0a487;
+}
+
+.gate-banner.gate-ok {
+  background: #dceee2;
+  color: #2f5d40;
+  border-color: #9cc7ab;
+}
+
+.gen-chip {
+  display: inline-block;
+  min-width: 2.4rem;
+  text-align: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  background: var(--peat-brown);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.8rem;
+}
+
+.gen-chip.live {
+  background: var(--ok);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.9rem;
+  font-size: 0.88rem;
+  margin: 0.35rem 0;
+}
+
+.kv dt {
+  color: #6a5c52;
+}
+
+.kv dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.card + .card {
+  margin-top: 1rem;
+}
+
+.subhead {
+  margin: 0.2rem 0 0.6rem;
+  color: #6a5c52;
+  font-size: 0.85rem;
+}
+
+.points-table input {
+  min-width: 90px;
+}

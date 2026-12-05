@@ -3,9 +3,13 @@ const { createApp } = Vue;
 
 createApp({
   data() {
+    // 挂载点 #vue-hero 上的 data-nav="off" 可关闭导航（登录页不加载本壳）。
+    // 不在模板里读 $el.dataset：首次渲染时根元素尚未挂载，$el 为 null。
+    const host = document.getElementById("vue-hero");
     return {
       userLabel: "",
       path: window.location.pathname,
+      navOn: host ? host.dataset.nav !== "off" : true,
     };
   },
   methods: {
@@ -28,9 +32,12 @@ createApp({
     <header class="hero-bar">
       <h1>泥炭压砖燃料台</h1>
       <slot name="tag"></slot>
-      <nav v-if="$el.dataset.nav !== 'off'">
+      <nav v-if="navOn">
         <a v-for="item in [
           {h:'/index.html', t:'总览'},
+          {h:'/boiler.html', t:'锅炉'},
+          {h:'/inspect.html', t:'联检'},
+          {h:'/combustion.html', t:'燃烧'},
           {h:'/cut.html', t:'湿基采掘'},
           {h:'/dry.html', t:'晾晒含水'},
           {h:'/press.html', t:'机次结批'},

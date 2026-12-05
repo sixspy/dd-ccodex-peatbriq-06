@@ -9,13 +9,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import (
+    air_setting,
+    boiler_room,
     calorific_flow,
     calorimeter_stub,
+    combustion_curve,
     cut_flow,
     dry_flow,
     identity,
     moisture_stub,
     mutex,
+    o2_joint,
+    o2_lock,
     peat_rules,
     policy,
     press_batch_flow,
@@ -39,6 +44,11 @@ def db():
         identity.ensure_demo_staff(_CONN)
         calorimeter_stub.ensure(_CONN)
         moisture_stub.ensure(_CONN)
+        # peatbriq-06 · 锅炉房氧探联检 / 配风 / 燃烧曲线域（幂等播种）
+        boiler_room.ensure(_CONN)
+        o2_joint.ensure(_CONN)
+        combustion_curve.ensure(_CONN)
+        air_setting.ensure(_CONN)
         _CONN.commit()
     return _CONN
 
@@ -126,6 +136,7 @@ def api_dashboard(authorization: str | None = Header(default=None)):
         "ship": ship_flow.ship_board(conn),
         "calorimeter": calorimeter_stub.get_state(conn),
         "moisture_meter": moisture_stub.get_state(conn),
+        "boiler_room": air_setting.combustion_board(conn),
     }
 
 
@@ -569,6 +580,194 @@ def api_patch_moist(body: StubMoistBody, authorization: str | None = Header(defa
     return moisture_stub.set_state(
         db(), linked=body.linked, last_pct=body.last_pct, actor=user["login_name"]
     )
+
+
+# ---------- peatbriq-06 · 锅炉房氧探联检 / 燃烧配风 / 燃烧曲线 ----------
+class O2ProbeBody(BaseModel):
+    linked: bool
+    last_o2_pct: float | None = None
+    probe_code: str = o2_joint.DEFAULT_PROBE_CODE
+
+
+class O2InspectionBody(BaseModel):
+    inspect_code: str
+    boiler_id: int = 1
+    connected: bool
+    o2_pct: float | None = None
+    load_pct: float | None = None
+    sticker: str = "PB-F06"
+    note: str = ""
+
+
+class AirManualBody(BaseModel):
+    boiler_id: int = 1
+    damper_pct: float
+    air_flow_nm3h: float | None = None
+    note: str = ""
+
+
+class AirApplyBody(BaseModel):
+    boiler_id: int = 1
+    expected_generation: int | None = None
+
+
+class CurveRecommendBody(BaseModel):
+    boiler_id: int = 1
+    o2_pct: float
+    load_pct: float = 80.0
+    curve_code: str | None = None
+
+
+@app.get("/api/boilers")
+def api_boilers(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    return boiler_room.list_boilers(db())
+
+
+@app.get("/api/boiler/board")
+@app.get("/api/combustion/board")
+@app.get("/api/air/board")
+def api_combustion_board(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    return air_setting.combustion_board(db())
+
+
+@app.get("/api/o2/state")
+def api_o2_state(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    return o2_joint.probe_board(db())
+
+
+@app.patch("/api/o2/probe")
+def api_o2_probe_link(body: O2ProbeBody, authorization: str | None = Header(default=None)):
+    user = actor_from(authorization, write=True)
+    try:
+        return o2_joint.set_probe_link(
+            db(),
+            linked=body.linked,
+            last_o2_pct=body.last_o2_pct,
+            probe_code=body.probe_code,
+            actor=user["login_name"],
+        )
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.get("/api/o2/inspections")
+def api_o2_inspections(
+    authorization: str | None = Header(default=None),
+    boiler_id: int | None = Query(default=None),
+):
+    actor_from(authorization)
+    return o2_joint.list_inspections(db(), boiler_id=boiler_id)
+
+
+@app.post("/api/o2/inspections")
+def api_o2_inspect(body: O2InspectionBody, authorization: str | None = Header(default=None)):
+    user = actor_from(authorization, write=True)
+    conn = db()
+    try:
+        inspection = o2_joint.record_inspection(
+            conn,
+            inspect_code=body.inspect_code,
+            boiler_id=body.boiler_id,
+            connected=body.connected,
+            o2_pct=body.o2_pct,
+            load_pct=body.load_pct,
+            sticker=body.sticker,
+            note=body.note,
+            actor=user["login_name"],
+        )
+        # 联改联检与配风：连通证明落库后，立即在氧探配风锁段内尝试回执覆盖
+        air_apply = None
+        if body.connected:
+            air_apply = air_setting.apply_receipt(
+                conn, body.boiler_id, user["login_name"]
+            )
+        return {**inspection, "air_apply": air_apply}
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.get("/api/air/main")
+def api_air_main(
+    authorization: str | None = Header(default=None),
+    boiler_id: int | None = Query(default=None),
+):
+    actor_from(authorization)
+    if boiler_id is not None:
+        row = air_setting.get_main(db(), boiler_id)
+        return [row] if row else []
+    return air_setting.list_mains(db())
+
+
+@app.get("/api/air/pending")
+def api_air_pending(
+    authorization: str | None = Header(default=None),
+    boiler_id: int | None = Query(default=None),
+):
+    actor_from(authorization)
+    return air_setting.list_pending(db(), boiler_id)
+
+
+@app.post("/api/air/manual")
+def api_air_manual(body: AirManualBody, authorization: str | None = Header(default=None)):
+    user = actor_from(authorization, write=True)
+    try:
+        return air_setting.buffer_manual(
+            db(),
+            boiler_id=body.boiler_id,
+            damper_pct=body.damper_pct,
+            air_flow_nm3h=body.air_flow_nm3h,
+            actor=user["login_name"],
+            note=body.note,
+        )
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.post("/api/air/apply")
+def api_air_apply(body: AirApplyBody, authorization: str | None = Header(default=None)):
+    user = actor_from(authorization, write=True)
+    try:
+        return air_setting.apply_receipt(
+            db(),
+            body.boiler_id,
+            user["login_name"],
+            expected_generation=body.expected_generation,
+        )
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.get("/api/combustion/curves")
+def api_combustion_curves(
+    authorization: str | None = Header(default=None),
+    boiler_id: int | None = Query(default=None),
+):
+    actor_from(authorization)
+    return combustion_curve.list_curves(db(), boiler_id)
+
+
+@app.post("/api/combustion/recommend")
+def api_combustion_recommend(body: CurveRecommendBody, authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    try:
+        return combustion_curve.recommend_air(
+            db(),
+            body.boiler_id,
+            o2_pct=body.o2_pct,
+            load_pct=body.load_pct,
+            curve_code=body.curve_code,
+        )
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.get("/api/o2/lock")
+def api_o2_lock(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    return o2_lock.lock_state(db())
 
 
 @app.get("/health")

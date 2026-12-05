@@ -23,6 +23,7 @@ def open_db(path: Path | None = None) -> sqlite3.Connection:
     c = sqlite3.connect(str(p), check_same_thread=False)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys = ON")
+    c.execute("PRAGMA busy_timeout = 5000")
     return c
 
 
@@ -213,6 +214,94 @@ CREATE TABLE IF NOT EXISTS stub_moisture_meter (
   linked INTEGER NOT NULL DEFAULT 0,
   last_pct REAL,
   updated_at TEXT
+);
+
+-- ---------- peatbriq-06 · 锅炉房氧探联检与燃烧配风 ----------
+CREATE TABLE IF NOT EXISTS boiler_units (
+  id INTEGER PRIMARY KEY,
+  boiler_code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  fuel TEXT NOT NULL DEFAULT '泥炭砖掺煤',
+  status TEXT NOT NULL DEFAULT '运行',
+  rated_air_nm3h REAL NOT NULL DEFAULT 6000,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS o2_probes (
+  id INTEGER PRIMARY KEY,
+  probe_code TEXT NOT NULL UNIQUE,
+  boiler_id INTEGER NOT NULL REFERENCES boiler_units(id),
+  linked INTEGER NOT NULL DEFAULT 0,
+  online INTEGER NOT NULL DEFAULT 0,
+  last_o2_pct REAL,
+  proof_token TEXT NOT NULL DEFAULT '',
+  proven_at TEXT DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS o2_inspections (
+  id INTEGER PRIMARY KEY,
+  inspect_code TEXT NOT NULL UNIQUE,
+  boiler_id INTEGER NOT NULL REFERENCES boiler_units(id),
+  probe_id INTEGER NOT NULL REFERENCES o2_probes(id),
+  connected INTEGER NOT NULL,
+  o2_pct REAL,
+  load_pct REAL,
+  proof_token TEXT NOT NULL DEFAULT '',
+  sticker TEXT NOT NULL DEFAULT '',
+  inspector TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS air_main (
+  id INTEGER PRIMARY KEY,
+  boiler_id INTEGER NOT NULL UNIQUE REFERENCES boiler_units(id),
+  damper_pct REAL NOT NULL,
+  air_flow_nm3h REAL NOT NULL,
+  target_o2_pct REAL,
+  generation INTEGER NOT NULL DEFAULT 1,
+  source TEXT NOT NULL DEFAULT '台账基线',
+  proof_token TEXT NOT NULL DEFAULT '',
+  applied_by TEXT NOT NULL DEFAULT '',
+  applied_at TEXT DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS air_pending (
+  id INTEGER PRIMARY KEY,
+  boiler_id INTEGER NOT NULL UNIQUE REFERENCES boiler_units(id),
+  damper_pct REAL NOT NULL,
+  air_flow_nm3h REAL,
+  manual_by TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT '待校',
+  submitted_at TEXT NOT NULL,
+  resolved_at TEXT DEFAULT '',
+  resolved_generation INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS air_apply_log (
+  id INTEGER PRIMARY KEY,
+  boiler_id INTEGER NOT NULL,
+  generation INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  proof_token TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS combustion_curves (
+  id INTEGER PRIMARY KEY,
+  curve_code TEXT NOT NULL UNIQUE,
+  boiler_id INTEGER NOT NULL REFERENCES boiler_units(id),
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT '正式',
+  verified INTEGER NOT NULL DEFAULT 1,
+  points_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
 );
 """
 
